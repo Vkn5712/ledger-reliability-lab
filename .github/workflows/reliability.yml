@@ -114,10 +114,10 @@ jobs:
       - uses: helm/kind-action@v1
         with:
           cluster_name: lab
-      - name: Load images into the cluster
-        run: |
-          for image in postgres:17.12-alpine grafana/k6:1.8.3; do docker pull -q "$image"; done
-          kind load docker-image ledger:local postgres:17.12-alpine grafana/k6:1.8.3 --name lab
+      # Only the locally built image: the cluster pulls postgres and k6 itself. (kind load imports
+      # all platforms of an image, and Docker only holds amd64 layers of multi-arch images.)
+      - name: Load the ledger image into the cluster
+        run: kind load docker-image ledger:local --name lab
       - name: Deploy
         run: |
           kubectl apply -k k8s
@@ -127,6 +127,7 @@ jobs:
       - name: Cluster state on failure
         if: failure()
         run: |
-          kubectl -n ledger get all,events --sort-by=.metadata.creationTimestamp
+          kubectl -n ledger get all
+          kubectl -n ledger get events --sort-by=.lastTimestamp
           kubectl -n ledger describe pods
           kubectl -n ledger logs -l app=ledger --tail=100 --prefix
