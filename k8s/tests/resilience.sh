@@ -83,7 +83,17 @@ done
 if (( ok )); then pass pod-kill "$victim replaced, 3/3 ready after $(( $(date +%s) - start ))s"; else fail pod-kill "only $(ready_replicas)/3 ready after 120s"; fi
 
 # 4. database restart ---------------------------------------------------------------------------
+# Read through the Service from inside the cluster (a port-forward sticks to one pod).
+balance_of() {
+  local value
+  for _ in $(seq 1 10); do
+    value=$(k exec deploy/ledger -- wget -qO- "http://ledger/accounts/$1" 2>/dev/null | jq -r .balance) && [[ -n $value ]] && { echo "$value"; return; }
+    sleep 2
+  done
+  echo "?"
+}
 before=$(restarts)
+balance_before=$(balance_of "$b")   # load is stopped, so this must survive the restart unchanged
 log "Deleting postgres-0 (API restarts so far: $before)"
 start=$(date +%s)
 k delete pod postgres-0 --wait=false
@@ -100,16 +110,11 @@ for _ in $(seq 1 90); do
   sleep 2
 done
 after=$(restarts)
-# Read through the Service from inside the cluster (a port-forward sticks to one pod).
-balance="?"
-for _ in $(seq 1 10); do
-  balance=$(k exec deploy/ledger -- wget -qO- "http://ledger/accounts/$b" 2>/dev/null | jq -r .balance) && [[ -n $balance ]] && break
-  balance="?"; sleep 2
-done
-if (( back )) && [[ $after == "$before" ]] && [[ $balance == 40* ]]; then
-  pass db-restart "replicas not ready after ${unready_after}s (seen: $went_unready), all 3 ready again $(( $(date +%s) - start ))s after the delete, 0 API restarts, balance of account $b still $balance"
+balance=$(balance_of "$b")
+if (( back )) && [[ $after == "$before" ]] && [[ $balance != "?" && $balance == "$balance_before" ]]; then
+  pass db-restart "replicas not ready after ${unready_after}s (seen: $went_unready), all 3 ready again $(( $(date +%s) - start ))s after the delete, 0 API restarts, balance of account $b unchanged ($balance)"
 else
-  fail db-restart "ready again: $back, API restarts $before -> $after, balance of account $b: $balance"
+  fail db-restart "ready again: $back, API restarts $before -> $after, balance of account $b: $balance_before -> $balance"
 fi
 
 {
