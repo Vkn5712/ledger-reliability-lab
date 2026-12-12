@@ -107,6 +107,23 @@ tests:
               description: "The oldest open transaction is 4m 0s old. Long transactions hold locks and block other queries."
               runbook_url: https://github.com/Vkn5712/ledger-reliability-lab/blob/main/runbooks/postgres-long-running-transaction.md
 
+  - name: a table read end to end millions of times a second raises a ticket
+    interval: 1m
+    input_series:
+      # 3 million rows scanned 5 times a second, from minute 5.
+      - series: 'pg_stat_user_tables_seq_tup_read{datname="ledger",schemaname="public",relname="ledger_entries"}'
+        values: '0+20000x5 100000+900000000x10'
+    alert_rule_test:
+      - {eval_time: 4m, alertname: PostgresHighSequentialScans, exp_alerts: []}
+      - eval_time: 12m
+        alertname: PostgresHighSequentialScans
+        exp_alerts:
+          - exp_labels: {severity: ticket, datname: ledger, relname: ledger_entries}
+            exp_annotations:
+              summary: Queries are reading ledger_entries end to end
+              description: "Sequential scans of ledger_entries read 15M rows/s. Usually a missing or unusable index."
+              runbook_url: https://github.com/Vkn5712/ledger-reliability-lab/blob/main/runbooks/postgres-high-sequential-scans.md
+
   - name: the watchdog always fires
     interval: 1m
     alert_rule_test:

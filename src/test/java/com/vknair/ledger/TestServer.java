@@ -26,7 +26,7 @@ final class TestServer implements AutoCloseable {
     }
 
     static TestServer start(String dbUrl, long connectTimeoutMs) throws Exception {
-        Config config = new Config("127.0.0.1", 0, dbUrl, "ledger", "ledger", 4, connectTimeoutMs, 3000, 8, 1, "test");
+        Config config = new Config("127.0.0.1", 0, 0, dbUrl, "ledger", "ledger", 4, connectTimeoutMs, 3000, 8, 1, "test");
         Database db = new Database(config);
         return new TestServer(LedgerServer.start(config, db), db);
     }
@@ -60,8 +60,15 @@ final class TestServer implements AutoCloseable {
         return client.send(b.timeout(Duration.ofSeconds(10)).build(), HttpResponse.BodyHandlers.ofString());
     }
 
+    /** Health checks and metrics live on the management port, everything else on the API port. */
     private URI uri(String path) {
-        return URI.create("http://127.0.0.1:" + server.port() + path);
+        boolean management = path.equals("/healthz") || path.equals("/readyz") || path.equals("/metrics");
+        return URI.create("http://127.0.0.1:" + (management ? server.managementPort() : server.port()) + path);
+    }
+
+    /** For tests that need a path on the other port. */
+    HttpResponse<String> getOnPort(int port, String path) throws Exception {
+        return send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).GET());
     }
 
     @Override

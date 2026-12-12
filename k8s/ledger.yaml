@@ -31,7 +31,7 @@ spec:
         app: ledger
       annotations:
         prometheus.io/scrape: "true"
-        prometheus.io/port: "8080"
+        prometheus.io/port: "8081"
         prometheus.io/path: /metrics
     spec:
       # Longer than preStop (5 s) + SHUTDOWN_GRACE_SECONDS (15 s), so in-flight requests finish.
@@ -56,6 +56,8 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            - name: management    # /healthz, /readyz, /metrics on their own threads
+              containerPort: 8081
           env:
             - name: DB_URL
               value: jdbc:postgresql://postgres:5432/ledger
@@ -71,19 +73,19 @@ spec:
               value: "15"
           # Startup: give the JVM up to 60 s before liveness starts counting.
           startupProbe:
-            httpGet: {path: /healthz, port: http}
+            httpGet: {path: /healthz, port: management}
             periodSeconds: 2
             failureThreshold: 30
           # Liveness never looks at the database: restarting the API does not fix a database outage,
           # and restarting every replica at once would make it worse.
           livenessProbe:
-            httpGet: {path: /healthz, port: http}
+            httpGet: {path: /healthz, port: management}
             periodSeconds: 10
             timeoutSeconds: 2
             failureThreshold: 3
           # Readiness does: a replica that cannot reach PostgreSQL gets no traffic.
           readinessProbe:
-            httpGet: {path: /readyz, port: http}
+            httpGet: {path: /readyz, port: management}
             periodSeconds: 3
             timeoutSeconds: 2
             failureThreshold: 2

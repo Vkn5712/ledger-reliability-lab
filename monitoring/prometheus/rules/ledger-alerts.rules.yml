@@ -53,6 +53,18 @@ groups:
           description: "The oldest open transaction is {{ $value | humanizeDuration }} old. Long transactions hold locks and block other queries."
           runbook_url: https://github.com/Vkn5712/ledger-reliability-lab/blob/main/runbooks/postgres-long-running-transaction.md
 
+      # The usual sign of a missing or unusable index: queries reading a table end to end.
+      # A ticket, not a page: it can be a large regression long before users feel it.
+      - alert: PostgresHighSequentialScans
+        expr: sum by (datname, relname) (rate(pg_stat_user_tables_seq_tup_read{datname="ledger"}[5m])) > 1000000
+        for: 2m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Queries are reading {{ $labels.relname }} end to end
+          description: "Sequential scans of {{ $labels.relname }} read {{ $value | humanize }} rows/s. Usually a missing or unusable index."
+          runbook_url: https://github.com/Vkn5712/ledger-reliability-lab/blob/main/runbooks/postgres-high-sequential-scans.md
+
       - alert: PostgresExporterDown
         expr: up{job="postgres"} == 0
         for: 2m

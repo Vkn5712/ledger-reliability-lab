@@ -34,10 +34,16 @@ import java.util.regex.Pattern;
  * POST /transfers   {"fromAccountId", "toAccountId", "amount", "reference"}
  *                   header Idempotency-Key                                     -> 201 | 422 | 400 | 404
  *                   (a repeated key returns the original transfer)             -> 200
+ *
+ * Management port (MANAGEMENT_PORT, default 8081), with its own threads:
  * GET  /healthz     liveness: the process can answer; never checks the database
  * GET  /readyz      readiness: schema in place and database reachable          -> 200 | 503
  * GET  /metrics     Prometheus metrics
  * </pre>
+ *
+ * Why a second port: when every API thread is stuck waiting on the database, health checks and
+ * /metrics on the same thread pool time out too, and monitoring goes blind exactly when it is
+ * needed. The lock-contention game day found this; see postmortems/.
  *
  * When the database is down or slow the API answers 503 with Retry-After within about
  * {@code DB_CONNECT_TIMEOUT_MS}, instead of hanging.
@@ -49,7 +55,9 @@ public final class LedgerServer {
     private static final Pattern STATEMENT = Pattern.compile("/accounts/(\\d{1,18})/statement");
 
     private final HttpServer http;
+    private final HttpServer management;
     private final ExecutorService workers;
+    private final ExecutorService managementWorkers;
     private final ScheduledExecutorService background;
     private final Database db;
     private final LedgerService service;
@@ -69,25 +77,35 @@ public final class LedgerServer {
         this.workers = Executors.newFixedThreadPool(config.httpThreads(), Thread.ofPlatform().name("http-", 0).factory());
         this.background = Executors.newScheduledThreadPool(1, Thread.ofPlatform().name("background").daemon().factory());
 
-        MetricsHandler metricsHandler = new MetricsHandler(metrics.registry);
-        http.createContext("/metrics", metricsHandler);
         http.createContext("/", this::dispatch);
         http.setExecutor(workers);
+
+        this.management = HttpServer.create(new InetSocketAddress(config.bindAddress(), config.managementPort()), 16);
+        this.managementWorkers = Executors.newFixedThreadPool(4, Thread.ofPlatform().name("management-", 0).factory());
+        management.createContext("/metrics", new MetricsHandler(metrics.registry));
+        management.createContext("/healthz", this::dispatch);
+        management.createContext("/readyz", this::dispatch);
+        management.setExecutor(managementWorkers);
     }
 
     /** Starts listening at once; the schema is created in the background as soon as the database answers. */
     public static LedgerServer start(Config config, Database db) throws IOException {
         LedgerServer server = new LedgerServer(config, db);
         server.http.start();
+        server.management.start();
         server.background.execute(server::migrateUntilDone);
         server.background.scheduleWithFixedDelay(server::checkDatabase, 0, 2, TimeUnit.SECONDS);
-        JsonLog.info("started", "port", server.port(), "version", config.version(),
+        JsonLog.info("started", "port", server.port(), "management_port", server.managementPort(), "version", config.version(),
                 "database", config.dbUrl().split("[;?]")[0]);
         return server;
     }
 
     public int port() {
         return http.getAddress().getPort();
+    }
+
+    public int managementPort() {
+        return management.getAddress().getPort();
     }
 
     public boolean ready() {
@@ -114,6 +132,8 @@ public final class LedgerServer {
         }
         background.shutdownNow();
         db.close();
+        management.stop(0);
+        managementWorkers.shutdownNow();
         JsonLog.info("shutdown_complete", "duration_ms", (System.nanoTime() - started) / 1_000_000);
     }
 
@@ -163,7 +183,11 @@ public final class LedgerServer {
             requestId = UUID.randomUUID().toString();
         }
 
+        boolean onManagementPort = ex.getLocalAddress().getPort() == managementPort();
         String route = route(method, path);
+        if (onManagementPort != (route.equals("/healthz") || route.equals("/readyz"))) {
+            route = "unmatched";
+        }
         Reply reply;
         DbFailure failure = null;
         try {

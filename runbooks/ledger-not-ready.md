@@ -6,7 +6,7 @@ Kubernetes) sends this replica no traffic.
 Alertmanager suppresses this alert while `PostgresDown` fires, because then the database is the
 cause and has its own page.
 
-1. Ask it why: `curl -s localhost:8080/readyz` returns the reason:
+1. Ask it why: `curl -s localhost:8081/readyz` returns the reason:
    - `schema not ready`: start-up migration has not finished. Check
      `docker compose logs ledger | grep schema_` for repeated `schema_migration_failed`.
    - `database unavailable`: the replica cannot open a connection to PostgreSQL. Check

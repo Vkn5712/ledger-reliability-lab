@@ -1,7 +1,8 @@
 # LedgerDown
 
-**Meaning:** Prometheus has not been able to scrape `/metrics` for a minute: the process is
-down, crash-looping, or unreachable. The SLO alerts cannot see this (no requests are recorded
+**Meaning:** Prometheus has not been able to scrape `/metrics` (management port 8081) for a
+minute: the process is down, crash-looping, unreachable, or so starved it cannot answer even on
+its management threads. The SLO alerts cannot see this (no requests are recorded
 when nothing answers), which is why this alert exists.
 
 1. Is it running?

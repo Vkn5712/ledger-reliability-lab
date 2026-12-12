@@ -12,9 +12,10 @@ alerting:
         - targets: ["alertmanager:9093"]
 
 scrape_configs:
+  # The management port has its own threads, so scrapes work even when API threads are all busy.
   - job_name: ledger
     static_configs:
-      - targets: ["ledger:8080"]
+      - targets: ["ledger:8081"]
 
   - job_name: postgres
     static_configs:
@@ -26,7 +27,7 @@ scrape_configs:
     params:
       module: [http_2xx]
     static_configs:
-      - targets: ["http://ledger:8080/readyz"]
+      - targets: ["http://ledger:8081/readyz"]
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target

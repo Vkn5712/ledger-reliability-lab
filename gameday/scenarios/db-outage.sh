@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# shellcheck disable=SC2034,SC2154  # sourced by gameday/run.sh, which reads TITLE and EXPECTED_ALERTS and sets out, window and t_mitigate
+# shellcheck disable=SC2034,SC2154  # sourced by gameday/run.sh, which reads TITLE, EXPECTED_ALERTS and MUST_NOT_PAGE and sets out, window and t_mitigate
 # PostgreSQL crashes (SIGKILL, no clean shutdown) and stays down until someone starts it.
 TITLE="PostgreSQL crash"
 EXPECTED_ALERTS=(PostgresDown LedgerErrorBudgetBurnFast)

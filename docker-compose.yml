@@ -39,7 +39,8 @@ services:
       DB_CONNECT_TIMEOUT_MS: "2000"
       DB_STATEMENT_TIMEOUT_MS: "3000"
     ports:
-      - "8080:8080"
+      - "8080:8080"   # API
+      - "8081:8081"   # management: /healthz, /readyz, /metrics
     depends_on:
       postgres:
         condition: service_healthy
@@ -49,7 +50,7 @@ services:
     healthcheck:
       # Liveness only. Readiness (/readyz) is watched by the blackbox exporter instead,
       # so a database outage does not mark the API container itself as broken.
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/healthz"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8081/healthz"]
       interval: 5s
       timeout: 2s
       retries: 3
@@ -58,7 +59,9 @@ services:
   postgres-exporter:
     image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
     environment:
-      DATA_SOURCE_NAME: postgresql://ledger:ledger-lab-only@postgres:5432/ledger?sslmode=disable
+      # lock_timeout: a collector query stuck behind a table lock gives up after 1 s instead of
+      # hanging the whole scrape (the lock-contention game day lost database metrics that way).
+      DATA_SOURCE_NAME: postgresql://ledger:ledger-lab-only@postgres:5432/ledger?sslmode=disable&lock_timeout=1000&statement_timeout=4000
     command: ["--collector.stat_statements"]
     restart: unless-stopped
 

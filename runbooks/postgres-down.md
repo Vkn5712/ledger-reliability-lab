@@ -19,5 +19,5 @@ not ready, and recovers without a restart once the database is back.
    callers got 503s.
 3. If it will not start: disk full (`df -h` on the volume), bad config, or corrupt data
    directory. Do not delete the volume.
-4. Check the API came back: `curl localhost:8080/readyz` shows ready, and
+4. Check the API came back: `curl localhost:8081/readyz` shows ready, and
    `LedgerErrorBudgetBurnFast` clears within about 5 minutes.

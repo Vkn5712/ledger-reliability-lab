@@ -6,6 +6,7 @@ import java.util.Map;
 public record Config(
         String bindAddress,
         int port,
+        int managementPort,
         String dbUrl,
         String dbUser,
         String dbPassword,
@@ -29,6 +30,7 @@ public record Config(
         return new Config(
                 env.getOrDefault("BIND_ADDRESS", "0.0.0.0"),
                 intOf(env, "PORT", 8080),
+                intOf(env, "MANAGEMENT_PORT", 8081),
                 env.getOrDefault("DB_URL", H2_URL),
                 env.get("DB_USER"),
                 env.get("DB_PASSWORD"),

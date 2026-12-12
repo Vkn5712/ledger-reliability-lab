@@ -65,6 +65,7 @@ SLO alerts say users are hurting. These say where to look:
 | `LedgerNotReady` | black-box `/readyz` probe fails for 1 m | page (inhibited while `PostgresDown` fires) |
 | `PostgresDown` | `pg_up == 0` for 30 s | page |
 | `PostgresLongRunningTransaction` | a transaction open over 60 s | ticket |
+| `PostgresHighSequentialScans` | a table read end to end over 1M rows/s for 2 m (missing index) | ticket |
 | `LedgerDbPoolSaturated` | requests waiting for a DB connection for 2 m straight | ticket |
 | `PostgresExporterDown` | database metrics missing for 2 m | ticket |
 | `Watchdog` | always; proves the alert pipeline works end to end | heartbeat |

@@ -1,9 +1,15 @@
 # shellcheck shell=bash
-# shellcheck disable=SC2034,SC2154  # sourced by gameday/run.sh, which reads TITLE and EXPECTED_ALERTS and sets out, window and t_mitigate
+# shellcheck disable=SC2034,SC2154  # sourced by gameday/run.sh, which reads TITLE, EXPECTED_ALERTS and MUST_NOT_PAGE and sets out, window and t_mitigate
 # A bad migration drops the index behind the statement endpoint. Every statement call now reads
 # the whole ledger_entries table (millions of rows) instead of 20 index entries.
+#
+# The first run of this game day expected a latency page and got none: with 3 million rows the
+# query went from about 2 ms to 67 ms, 30 times slower but far inside the 500 ms SLO. Users did
+# not feel it, so not paging was right. What should happen is a ticket from the database side,
+# and no page. That is what this scenario now checks.
 TITLE="Index dropped by a bad migration"
-EXPECTED_ALERTS=(LedgerLatencyBudgetBurnFast)
+EXPECTED_ALERTS=(PostgresHighSequentialScans)
+MUST_NOT_PAGE=1
 HISTORY_TRANSFERS=${HISTORY_TRANSFERS:-1500000}
 
 STATEMENT_QUERY="SELECT transfer_id, amount, created_at FROM ledger_entries WHERE account_id = 7
@@ -23,7 +29,7 @@ inject() {
   psql_exec -c "EXPLAIN (ANALYZE, BUFFERS) $STATEMENT_QUERY" > "$out/plan-2-without-index.txt"
 }
 
-# Runbook ledger-latency-budget-burn.md: find the slow query in pg_stat_statements, read its
+# Runbook postgres-high-sequential-scans.md: find the slow query in pg_stat_statements, read its
 # plan, recreate the index without blocking writes.
 mitigate() {
   psql_exec -c "

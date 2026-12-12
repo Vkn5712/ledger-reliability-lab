@@ -93,6 +93,10 @@ requests=$(prom_value "sum(increase(http_server_request_duration_seconds_count{j
 failed=$(prom_value "sum(increase(http_server_request_duration_seconds_count{job=\"ledger\",status=~\"5..\"}[$window])) or vector(0)")
 slow=$(prom_value "sum(increase(http_server_request_duration_seconds_count{job=\"ledger\"}[$window])) - sum(increase(http_server_request_duration_seconds_bucket{job=\"ledger\",le=\"0.5\"}[$window]))")
 curl -fsS "$SINK_URL/notifications" > "$out/notifications.json"
+if [[ ${MUST_NOT_PAGE:-0} == 1 ]]; then
+  pages=$(jq '[.[] | select(.receiver == "page" and .status == "firing")] | length' "$out/notifications.json")
+  (( pages == 0 )) || failures+=("paged $pages time(s); this incident should only raise a ticket")
+fi
 docker compose logs --no-color --timestamps ledger > "$out/ledger.log" 2>&1 || true
 docker compose logs --no-color --timestamps postgres > "$out/postgres.log" 2>&1 || true
 docker compose --profile load logs --no-color k6 > "$out/k6.log" 2>&1 || true
