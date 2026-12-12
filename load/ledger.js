@@ -37,7 +37,9 @@ http.setResponseCallback(http.expectedStatuses({ min: 200, max: 299 }, 422));
 export function setup() {
   const ids = [];
   for (let i = 1; i <= ACCOUNTS; i++) {
-    let res = http.get(`${BASE}/accounts/${i}`, { tags: { name: 'setup' } });
+    // 404 here just means "not created yet"; without this it would count as a failed request.
+    let res = http.get(`${BASE}/accounts/${i}`,
+      { tags: { name: 'setup' }, responseCallback: http.expectedStatuses(200, 404) });
     if (res.status === 404) {
       res = http.post(`${BASE}/accounts`, JSON.stringify({ owner: `load-${i}`, openingBalance: 1000000000 }),
         { headers: JSON_HEADERS, tags: { name: 'setup' } });

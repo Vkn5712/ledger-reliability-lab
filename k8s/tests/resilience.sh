@@ -100,11 +100,12 @@ for _ in $(seq 1 90); do
   sleep 2
 done
 after=$(restarts)
-kill $pf 2>/dev/null || true
-k port-forward svc/ledger 18080:80 >/tmp/port-forward.log 2>&1 &
-pf=$!
-sleep 3
-balance=$(curl -fsS "$api/accounts/$b" | jq -r .balance || echo "?")
+# Read through the Service from inside the cluster (a port-forward sticks to one pod).
+balance="?"
+for _ in $(seq 1 10); do
+  balance=$(k exec deploy/ledger -- wget -qO- "http://ledger/accounts/$b" 2>/dev/null | jq -r .balance) && [[ -n $balance ]] && break
+  balance="?"; sleep 2
+done
 if (( back )) && [[ $after == "$before" ]] && [[ $balance == 40* ]]; then
   pass db-restart "replicas not ready after ${unready_after}s (seen: $went_unready), all 3 ready again $(( $(date +%s) - start ))s after the delete, 0 API restarts, balance of account $b still $balance"
 else
