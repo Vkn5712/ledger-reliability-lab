@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+# shellcheck disable=SC2034,SC2154  # sourced by gameday/run.sh, which reads TITLE and EXPECTED_ALERTS and sets out, window and t_mitigate
 # A "migration" takes an exclusive lock on the accounts table and keeps its transaction open.
 # Every balance read and transfer queues behind it until statement_timeout (3 s) cancels it.
 TITLE="Lock held by a long-running migration"

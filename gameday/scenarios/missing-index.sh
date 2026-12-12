@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+# shellcheck disable=SC2034,SC2154  # sourced by gameday/run.sh, which reads TITLE and EXPECTED_ALERTS and sets out, window and t_mitigate
 # A bad migration drops the index behind the statement endpoint. Every statement call now reads
 # the whole ledger_entries table (millions of rows) instead of 20 index entries.
 TITLE="Index dropped by a bad migration"
