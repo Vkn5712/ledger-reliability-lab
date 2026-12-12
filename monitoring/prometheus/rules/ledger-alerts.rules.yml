@@ -1,0 +1,74 @@
+# Availability, saturation and database alerts. The SLO burn-rate alerts are in ledger-slo.rules.yml.
+groups:
+  - name: ledger-availability
+    rules:
+      - alert: LedgerDown
+        expr: up{job="ledger"} == 0
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: Prometheus cannot scrape the ledger API
+          description: "{{ $labels.instance }} has not answered /metrics for over a minute: the process is down or unreachable."
+          runbook_url: https://github.com/Vkn5712/ledger-reliability-lab/blob/main/runbooks/ledger-down.md
+
+      - alert: LedgerNotReady
+        expr: probe_success{job="blackbox-readyz"} == 0
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: Ledger API reports not ready, so a load balancer would send it no traffic
+          description: "{{ $labels.instance }} has failed its readiness check for over a minute."
+          runbook_url: https://github.com/Vkn5712/ledger-reliability-lab/blob/main/runbooks/ledger-not-ready.md
+
+      - alert: LedgerDbPoolSaturated
+        expr: min_over_time(ledger_db_pool_connections{state="pending"}[2m]) > 0
+        labels:
+          severity: ticket
+        annotations:
+          summary: Requests have been queuing for a database connection for 2 minutes
+          description: "At least {{ $value }} request threads waited for a pooled connection throughout the last 2 minutes. Slow queries or locks usually cause this."
+          runbook_url: https://github.com/Vkn5712/ledger-reliability-lab/blob/main/runbooks/ledger-db-pool-saturated.md
+
+  - name: postgres
+    rules:
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 30s
+        labels:
+          severity: page
+        annotations:
+          summary: PostgreSQL is not accepting connections
+          description: "postgres-exporter cannot connect to {{ $labels.instance }}."
+          runbook_url: https://github.com/Vkn5712/ledger-reliability-lab/blob/main/runbooks/postgres-down.md
+
+      - alert: PostgresLongRunningTransaction
+        expr: max by (datname) (pg_stat_activity_max_tx_duration{datname="ledger"}) > 60
+        for: 30s
+        labels:
+          severity: ticket
+        annotations:
+          summary: A transaction on {{ $labels.datname }} has been open for over a minute
+          description: "The oldest open transaction is {{ $value | humanizeDuration }} old. Long transactions hold locks and block other queries."
+          runbook_url: https://github.com/Vkn5712/ledger-reliability-lab/blob/main/runbooks/postgres-long-running-transaction.md
+
+      - alert: PostgresExporterDown
+        expr: up{job="postgres"} == 0
+        for: 2m
+        labels:
+          severity: ticket
+        annotations:
+          summary: postgres-exporter is down, so database alerts cannot fire
+          runbook_url: https://github.com/Vkn5712/ledger-reliability-lab/blob/main/runbooks/monitoring.md
+
+  - name: meta
+    rules:
+      # Always firing. If the "watchdog" receiver stops hearing from it, the alerting pipeline is broken.
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: none
+        annotations:
+          summary: Alerting pipeline heartbeat; this alert is meant to fire all the time
+          runbook_url: https://github.com/Vkn5712/ledger-reliability-lab/blob/main/runbooks/monitoring.md

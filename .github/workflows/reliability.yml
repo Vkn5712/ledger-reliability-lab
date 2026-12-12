@@ -1,0 +1,132 @@
+name: reliability
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Unit tests and image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Unit tests
+        run: ./gradlew test --no-daemon
+      - name: Build the image
+        run: docker build -t ledger:local .
+      - name: Save the image for the other jobs
+        run: docker save ledger:local | gzip > ledger-image.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ledger-image
+          path: ledger-image.tar.gz
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unit-test-report
+          path: build/reports/tests/test
+
+  lint:
+    name: Config checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ShellCheck
+        run: shellcheck -x gameday/*.sh gameday/scenarios/*.sh k8s/tests/*.sh
+      - name: Prometheus config and alert rule unit tests
+        run: |
+          docker run --rm -v "$PWD/monitoring/prometheus:/etc/prometheus:ro" --entrypoint promtool \
+            prom/prometheus:v3.17.0 check config /etc/prometheus/prometheus.yml
+          docker run --rm -v "$PWD/monitoring/prometheus:/etc/prometheus:ro" --entrypoint promtool \
+            prom/prometheus:v3.17.0 test rules /etc/prometheus/tests/alerts.test.yml
+      - name: Alertmanager config
+        run: |
+          docker run --rm -v "$PWD/monitoring/alertmanager:/etc/alertmanager:ro" --entrypoint amtool \
+            prom/alertmanager:v0.35.1 check-config /etc/alertmanager/alertmanager.yml
+      - name: Compose file
+        run: docker compose --profile load config --quiet
+      - name: Dashboard JSON is generated from dashboard.py
+        run: |
+          python3 monitoring/grafana/dashboard.py
+          git diff --exit-code monitoring/grafana/dashboards
+      - name: Kubernetes manifests against the API schemas
+        run: |
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
+          kubectl kustomize k8s | ./kubeconform -strict -summary -
+          ./kubeconform -strict -summary k8s/tests/k6-job.yaml
+
+  gameday:
+    name: Game day (${{ matrix.scenario }})
+    needs: [build, lint]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [db-outage, lock-contention, missing-index]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ledger-image
+      - run: gunzip -c ledger-image.tar.gz | docker load
+      - name: Pull the stack images
+        run: docker compose --profile load pull --quiet --ignore-buildable
+      - name: Run the game day
+        env:
+          SKIP_BUILD: "1"
+        run: gameday/run.sh ${{ matrix.scenario }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gameday-${{ matrix.scenario }}
+          path: results/${{ matrix.scenario }}
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose --profile load logs --no-color --tail 200
+
+  kubernetes:
+    name: Kubernetes resilience (kind)
+    needs: [build, lint]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ledger-image
+      - run: gunzip -c ledger-image.tar.gz | docker load
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: lab
+      - name: Load images into the cluster
+        run: |
+          for image in postgres:17.12-alpine grafana/k6:1.8.3; do docker pull -q "$image"; done
+          kind load docker-image ledger:local postgres:17.12-alpine grafana/k6:1.8.3 --name lab
+      - name: Deploy
+        run: |
+          kubectl apply -k k8s
+          kubectl -n ledger get all
+      - name: Resilience checks
+        run: k8s/tests/resilience.sh
+      - name: Cluster state on failure
+        if: failure()
+        run: |
+          kubectl -n ledger get all,events --sort-by=.metadata.creationTimestamp
+          kubectl -n ledger describe pods
+          kubectl -n ledger logs -l app=ledger --tail=100 --prefix

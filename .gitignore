@@ -1,0 +1,6 @@
+.gradle/
+build/
+results/
+*.class
+.idea/
+.vscode/

@@ -1,0 +1,12 @@
+# kubectl apply -k k8s/
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ledger
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - ledger.yaml
+images:
+  - name: ledger
+    newName: ledger
+    newTag: local

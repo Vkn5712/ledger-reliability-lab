@@ -1,0 +1,8 @@
+modules:
+  # Checks /readyz the way a load balancer would: from outside the process, over HTTP.
+  http_2xx:
+    prober: http
+    timeout: 3s
+    http:
+      valid_status_codes: [200]
+      preferred_ip_protocol: ip4

@@ -1,0 +1,145 @@
+# SLIs and SLO burn-rate alerts for the ledger API. Thresholds are explained in SLO.md.
+#
+# Recording rules and the alerts that read them share one group on purpose: rules in a group run
+# in order at the same timestamp, so an alert never reads a value from the previous evaluation.
+# Only API routes are in the histogram; /metrics and the health checks are not.
+#
+# SLOs over 30 days:
+#   availability  99.5% of API requests do not fail with a 5xx   -> error budget 0.5%
+#   latency       99%   of API requests finish within 500 ms     -> error budget 1%
+#
+# Burn-rate alerts follow the multi-window pattern from Google's SRE Workbook: the long window
+# shows the burn is real, the short window makes the alert clear soon after the fix.
+#   page:   14.4x budget over 1h and 5m  (2% of the 30-day budget gone in an hour)
+#   ticket:  6x  budget over 6h and 30m  (5% gone in six hours)
+#
+# `for:` durations are short because game days run in CI; production would use longer ones.
+groups:
+  - name: ledger-slo
+    rules:
+      - record: ledger:requests:rate5m
+        expr: sum(rate(http_server_request_duration_seconds_count{job="ledger"}[5m]))
+      - record: ledger:errors:rate5m
+        expr: sum(rate(http_server_request_duration_seconds_count{job="ledger",status=~"5.."}[5m])) or vector(0)
+      - record: ledger:slow:rate5m
+        expr: sum(rate(http_server_request_duration_seconds_count{job="ledger"}[5m])) - sum(rate(http_server_request_duration_seconds_bucket{job="ledger",le="0.5"}[5m]))
+      - record: ledger:error_ratio:rate5m
+        expr: ledger:errors:rate5m / ledger:requests:rate5m
+      - record: ledger:slow_ratio:rate5m
+        expr: ledger:slow:rate5m / ledger:requests:rate5m
+      - record: ledger:requests:rate30m
+        expr: sum(rate(http_server_request_duration_seconds_count{job="ledger"}[30m]))
+      - record: ledger:errors:rate30m
+        expr: sum(rate(http_server_request_duration_seconds_count{job="ledger",status=~"5.."}[30m])) or vector(0)
+      - record: ledger:slow:rate30m
+        expr: sum(rate(http_server_request_duration_seconds_count{job="ledger"}[30m])) - sum(rate(http_server_request_duration_seconds_bucket{job="ledger",le="0.5"}[30m]))
+      - record: ledger:error_ratio:rate30m
+        expr: ledger:errors:rate30m / ledger:requests:rate30m
+      - record: ledger:slow_ratio:rate30m
+        expr: ledger:slow:rate30m / ledger:requests:rate30m
+      - record: ledger:requests:rate1h
+        expr: sum(rate(http_server_request_duration_seconds_count{job="ledger"}[1h]))
+      - record: ledger:errors:rate1h
+        expr: sum(rate(http_server_request_duration_seconds_count{job="ledger",status=~"5.."}[1h])) or vector(0)
+      - record: ledger:slow:rate1h
+        expr: sum(rate(http_server_request_duration_seconds_count{job="ledger"}[1h])) - sum(rate(http_server_request_duration_seconds_bucket{job="ledger",le="0.5"}[1h]))
+      - record: ledger:error_ratio:rate1h
+        expr: ledger:errors:rate1h / ledger:requests:rate1h
+      - record: ledger:slow_ratio:rate1h
+        expr: ledger:slow:rate1h / ledger:requests:rate1h
+      - record: ledger:requests:rate2h
+        expr: sum(rate(http_server_request_duration_seconds_count{job="ledger"}[2h]))
+      - record: ledger:errors:rate2h
+        expr: sum(rate(http_server_request_duration_seconds_count{job="ledger",status=~"5.."}[2h])) or vector(0)
+      - record: ledger:slow:rate2h
+        expr: sum(rate(http_server_request_duration_seconds_count{job="ledger"}[2h])) - sum(rate(http_server_request_duration_seconds_bucket{job="ledger",le="0.5"}[2h]))
+      - record: ledger:error_ratio:rate2h
+        expr: ledger:errors:rate2h / ledger:requests:rate2h
+      - record: ledger:slow_ratio:rate2h
+        expr: ledger:slow:rate2h / ledger:requests:rate2h
+      - record: ledger:requests:rate6h
+        expr: sum(rate(http_server_request_duration_seconds_count{job="ledger"}[6h]))
+      - record: ledger:errors:rate6h
+        expr: sum(rate(http_server_request_duration_seconds_count{job="ledger",status=~"5.."}[6h])) or vector(0)
+      - record: ledger:slow:rate6h
+        expr: sum(rate(http_server_request_duration_seconds_count{job="ledger"}[6h])) - sum(rate(http_server_request_duration_seconds_bucket{job="ledger",le="0.5"}[6h]))
+      - record: ledger:error_ratio:rate6h
+        expr: ledger:errors:rate6h / ledger:requests:rate6h
+      - record: ledger:slow_ratio:rate6h
+        expr: ledger:slow:rate6h / ledger:requests:rate6h
+      - record: ledger:requests:rate1d
+        expr: sum(rate(http_server_request_duration_seconds_count{job="ledger"}[1d]))
+      - record: ledger:errors:rate1d
+        expr: sum(rate(http_server_request_duration_seconds_count{job="ledger",status=~"5.."}[1d])) or vector(0)
+      - record: ledger:slow:rate1d
+        expr: sum(rate(http_server_request_duration_seconds_count{job="ledger"}[1d])) - sum(rate(http_server_request_duration_seconds_bucket{job="ledger",le="0.5"}[1d]))
+      - record: ledger:error_ratio:rate1d
+        expr: ledger:errors:rate1d / ledger:requests:rate1d
+      - record: ledger:slow_ratio:rate1d
+        expr: ledger:slow:rate1d / ledger:requests:rate1d
+      - record: ledger:requests:rate3d
+        expr: sum(rate(http_server_request_duration_seconds_count{job="ledger"}[3d]))
+      - record: ledger:errors:rate3d
+        expr: sum(rate(http_server_request_duration_seconds_count{job="ledger",status=~"5.."}[3d])) or vector(0)
+      - record: ledger:slow:rate3d
+        expr: sum(rate(http_server_request_duration_seconds_count{job="ledger"}[3d])) - sum(rate(http_server_request_duration_seconds_bucket{job="ledger",le="0.5"}[3d]))
+      - record: ledger:error_ratio:rate3d
+        expr: ledger:errors:rate3d / ledger:requests:rate3d
+      - record: ledger:slow_ratio:rate3d
+        expr: ledger:slow:rate3d / ledger:requests:rate3d
+      - alert: LedgerErrorBudgetBurnFast
+        expr: |
+          ledger:error_ratio:rate1h > (14.4 * 0.005)
+          and
+          ledger:error_ratio:rate5m > (14.4 * 0.005)
+        for: 1m
+        labels:
+          severity: page
+          slo: availability
+        annotations:
+          summary: Ledger API is failing requests fast enough to use up a month of error budget in about 2 days
+          description: "{{ $value | humanizePercentage }} of API requests failed with 5xx over the last hour (SLO allows 0.5%)."
+          runbook_url: https://github.com/Vkn5712/ledger-reliability-lab/blob/main/runbooks/ledger-error-budget-burn.md
+
+      - alert: LedgerErrorBudgetBurnSlow
+        expr: |
+          ledger:error_ratio:rate6h > (6 * 0.005)
+          and
+          ledger:error_ratio:rate30m > (6 * 0.005)
+        for: 5m
+        labels:
+          severity: ticket
+          slo: availability
+        annotations:
+          summary: Ledger API error rate will use up the monthly error budget in about 5 days
+          description: "{{ $value | humanizePercentage }} of API requests failed with 5xx over the last 6 hours (SLO allows 0.5%)."
+          runbook_url: https://github.com/Vkn5712/ledger-reliability-lab/blob/main/runbooks/ledger-error-budget-burn.md
+
+      - alert: LedgerLatencyBudgetBurnFast
+        expr: |
+          ledger:slow_ratio:rate1h > (14.4 * 0.01)
+          and
+          ledger:slow_ratio:rate5m > (14.4 * 0.01)
+        for: 1m
+        labels:
+          severity: page
+          slo: latency
+        annotations:
+          summary: Too many ledger API requests are slower than 500 ms
+          description: "{{ $value | humanizePercentage }} of API requests took longer than 500 ms over the last hour (SLO allows 1%)."
+          runbook_url: https://github.com/Vkn5712/ledger-reliability-lab/blob/main/runbooks/ledger-latency-budget-burn.md
+
+      - alert: LedgerLatencyBudgetBurnSlow
+        expr: |
+          ledger:slow_ratio:rate6h > (6 * 0.01)
+          and
+          ledger:slow_ratio:rate30m > (6 * 0.01)
+        for: 5m
+        labels:
+          severity: ticket
+          slo: latency
+        annotations:
+          summary: Ledger API latency will use up the monthly latency budget in about 5 days
+          description: "{{ $value | humanizePercentage }} of API requests took longer than 500 ms over the last 6 hours (SLO allows 1%)."
+          runbook_url: https://github.com/Vkn5712/ledger-reliability-lab/blob/main/runbooks/ledger-latency-budget-burn.md
+

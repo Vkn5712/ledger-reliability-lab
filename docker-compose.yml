@@ -1,0 +1,127 @@
+# Local reliability lab: the ledger API, its database, and the monitoring around it.
+#   docker compose up -d --build --wait
+#   Grafana http://localhost:3000   Prometheus http://localhost:9090   Alertmanager http://localhost:9093
+# Passwords here are for this throwaway lab only.
+name: ledger-lab
+
+services:
+  postgres:
+    image: postgres:17.12-alpine
+    environment:
+      POSTGRES_DB: ledger
+      POSTGRES_USER: ledger
+      POSTGRES_PASSWORD: ledger-lab-only
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - log_min_duration_statement=500   # log every query slower than the latency SLO
+      - -c
+      - log_lock_waits=on                # log waits longer than deadlock_timeout (1 s)
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./monitoring/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ledger -d ledger"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  ledger:
+    build: .
+    image: ledger:local
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/ledger
+      DB_USER: ledger
+      DB_PASSWORD: ledger-lab-only
+      DB_POOL_SIZE: "10"
+      DB_CONNECT_TIMEOUT_MS: "2000"
+      DB_STATEMENT_TIMEOUT_MS: "3000"
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 20s
+    mem_limit: 512m
+    healthcheck:
+      # Liveness only. Readiness (/readyz) is watched by the blackbox exporter instead,
+      # so a database outage does not mark the API container itself as broken.
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/healthz"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 20s
+
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+    environment:
+      DATA_SOURCE_NAME: postgresql://ledger:ledger-lab-only@postgres:5432/ledger?sslmode=disable
+    command: ["--collector.stat_statements"]
+    restart: unless-stopped
+
+  blackbox:
+    image: prom/blackbox-exporter:v0.30.0
+    volumes:
+      - ./monitoring/blackbox/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+      - --web.enable-lifecycle
+    volumes:
+      - ./monitoring/prometheus:/etc/prometheus:ro
+    ports:
+      - "9090:9090"
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml"]
+    volumes:
+      - ./monitoring/alertmanager:/etc/alertmanager:ro
+    ports:
+      - "9093:9093"
+
+  # Stands in for PagerDuty or Slack: stores every notification Alertmanager sends.
+  alert-sink:
+    image: python:3.13-alpine
+    command: ["python", "-u", "/sink.py"]
+    volumes:
+      - ./monitoring/alert-sink/sink.py:/sink.py:ro
+    ports:
+      - "127.0.0.1:9095:8000"
+
+  grafana:
+    image: grafana/grafana:13.3.3
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/ledger-slo.json
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+
+  # Steady traffic for game days: docker compose --profile load up -d k6
+  k6:
+    image: grafana/k6:1.8.3
+    profiles: ["load"]
+    environment:
+      BASE_URL: http://ledger:8080
+      RATE: ${LOAD_RATE:-20}
+      DURATION: ${LOAD_DURATION:-30m}
+      ACCOUNTS: "20"
+    volumes:
+      - ./load:/scripts:ro
+    command: ["run", "--quiet", "--no-color", "/scripts/ledger.js"]
+
+volumes:
+  pgdata:

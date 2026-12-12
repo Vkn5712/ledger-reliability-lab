@@ -1,0 +1,34 @@
+# Routes alerts by severity. The alert-sink container stands in for a pager (page) and a ticket queue (ticket).
+route:
+  receiver: ticket
+  group_by: [alertname]
+  group_wait: 10s
+  group_interval: 30s
+  repeat_interval: 4h
+  routes:
+    - matchers: ['alertname="Watchdog"']
+      receiver: watchdog
+      repeat_interval: 1m
+    - matchers: ['severity="page"']
+      receiver: page
+    - matchers: ['severity="ticket"']
+      receiver: ticket
+
+# One cause, one page: while PostgreSQL is down, "ledger not ready" is a consequence, not news.
+inhibit_rules:
+  - source_matchers: ['alertname="PostgresDown"']
+    target_matchers: ['alertname="LedgerNotReady"']
+
+receivers:
+  - name: page
+    webhook_configs:
+      - url: http://alert-sink:8000/page
+        send_resolved: true
+  - name: ticket
+    webhook_configs:
+      - url: http://alert-sink:8000/ticket
+        send_resolved: true
+  - name: watchdog
+    webhook_configs:
+      - url: http://alert-sink:8000/watchdog
+        send_resolved: false

@@ -1,0 +1,119 @@
+# promtool test rules monitoring/prometheus/tests/alerts.test.yml
+# Feeds synthetic series through the real rule files and checks which alerts fire when.
+# Traffic in every test: 10 requests/s, i.e. +600 per 1-minute sample.
+rule_files:
+  - ../rules/ledger-slo.rules.yml
+  - ../rules/ledger-alerts.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: healthy traffic raises no SLO alert
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="ledger",route="/transfers",status="201"}'
+        values: '0+600x180'
+      - series: 'http_server_request_duration_seconds_bucket{job="ledger",route="/transfers",status="201",le="0.5"}'
+        values: '0+600x180'
+    alert_rule_test:
+      - {eval_time: 170m, alertname: LedgerErrorBudgetBurnFast, exp_alerts: []}
+      - {eval_time: 170m, alertname: LedgerErrorBudgetBurnSlow, exp_alerts: []}
+      - {eval_time: 170m, alertname: LedgerLatencyBudgetBurnFast, exp_alerts: []}
+      - {eval_time: 170m, alertname: LedgerLatencyBudgetBurnSlow, exp_alerts: []}
+
+  - name: a brief blip (1% errors for 5 minutes) does not page
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="ledger",route="/transfers",status="201"}'
+        values: '0+600x180'
+      - series: 'http_server_request_duration_seconds_count{job="ledger",route="/transfers",status="503"}'
+        values: '0+0x120 0+6x5 30+0x55'
+    alert_rule_test:
+      - {eval_time: 124m, alertname: LedgerErrorBudgetBurnFast, exp_alerts: []}
+
+  - name: half the requests failing pages within a few minutes, and clears after recovery
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="ledger",route="/transfers",status="201"}'
+        values: '0+600x180'
+      # 10 errors/s from minute 120 to 140, then none.
+      - series: 'http_server_request_duration_seconds_count{job="ledger",route="/transfers",status="503"}'
+        values: '0+0x120 0+600x20 12000+0x40'
+    alert_rule_test:
+      - {eval_time: 121m, alertname: LedgerErrorBudgetBurnFast, exp_alerts: []}
+      # The 1-hour window has to cross 7.2% too, which after 2 healthy hours takes several minutes.
+      - {eval_time: 125m, alertname: LedgerErrorBudgetBurnFast, exp_alerts: []}
+      - eval_time: 131m
+        alertname: LedgerErrorBudgetBurnFast
+        exp_alerts:
+          - exp_labels: {severity: page, slo: availability}
+            exp_annotations:
+              summary: Ledger API is failing requests fast enough to use up a month of error budget in about 2 days
+              description: "14.29% of API requests failed with 5xx over the last hour (SLO allows 0.5%)."
+              runbook_url: https://github.com/Vkn5712/ledger-reliability-lab/blob/main/runbooks/ledger-error-budget-burn.md
+      # The 5-minute window empties 5 minutes after recovery, so the page clears even though the hour still looks bad.
+      - {eval_time: 147m, alertname: LedgerErrorBudgetBurnFast, exp_alerts: []}
+
+  - name: a quarter of requests over 500 ms pages on latency
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="ledger",route="/accounts/{id}/statement",status="200"}'
+        values: '0+600x200'
+      # From minute 120, only 450 of every 600 requests finish within 500 ms.
+      - series: 'http_server_request_duration_seconds_bucket{job="ledger",route="/accounts/{id}/statement",status="200",le="0.5"}'
+        values: '0+600x120 72000+450x80'
+    alert_rule_test:
+      # 25% slow is a 25x burn: 2% of the monthly budget goes in about 35 minutes, so that is when it pages.
+      - {eval_time: 140m, alertname: LedgerLatencyBudgetBurnFast, exp_alerts: []}
+      - eval_time: 160m
+        alertname: LedgerLatencyBudgetBurnFast
+        exp_alerts:
+          - exp_labels: {severity: page, slo: latency}
+            exp_annotations:
+              summary: Too many ledger API requests are slower than 500 ms
+              description: "18.22% of API requests took longer than 500 ms over the last hour (SLO allows 1%)."
+              runbook_url: https://github.com/Vkn5712/ledger-reliability-lab/blob/main/runbooks/ledger-latency-budget-burn.md
+      - {eval_time: 160m, alertname: LedgerErrorBudgetBurnFast, exp_alerts: []}
+
+  - name: database down pages after 30 seconds
+    interval: 15s
+    input_series:
+      - series: 'pg_up{job="postgres",instance="postgres-exporter:9187"}'
+        values: '1x8 0x8'
+    alert_rule_test:
+      - {eval_time: 3m, alertname: PostgresDown, exp_alerts: []}   # pending: down, but not yet for 30 s
+      - eval_time: 4m
+        alertname: PostgresDown
+        exp_alerts:
+          - exp_labels: {severity: page, job: postgres, instance: "postgres-exporter:9187"}
+            exp_annotations:
+              summary: PostgreSQL is not accepting connections
+              description: "postgres-exporter cannot connect to postgres-exporter:9187."
+              runbook_url: https://github.com/Vkn5712/ledger-reliability-lab/blob/main/runbooks/postgres-down.md
+
+  - name: a transaction open for minutes raises a ticket
+    interval: 1m
+    input_series:
+      - series: 'pg_stat_activity_max_tx_duration{datname="ledger",state="active"}'
+        values: '0+60x5'
+    alert_rule_test:
+      - {eval_time: 1m, alertname: PostgresLongRunningTransaction, exp_alerts: []}
+      - eval_time: 4m
+        alertname: PostgresLongRunningTransaction
+        exp_alerts:
+          - exp_labels: {severity: ticket, datname: ledger}
+            exp_annotations:
+              summary: A transaction on ledger has been open for over a minute
+              description: "The oldest open transaction is 4m 0s old. Long transactions hold locks and block other queries."
+              runbook_url: https://github.com/Vkn5712/ledger-reliability-lab/blob/main/runbooks/postgres-long-running-transaction.md
+
+  - name: the watchdog always fires
+    interval: 1m
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: Watchdog
+        exp_alerts:
+          - exp_labels: {severity: none}
+            exp_annotations:
+              summary: Alerting pipeline heartbeat; this alert is meant to fire all the time
+              runbook_url: https://github.com/Vkn5712/ledger-reliability-lab/blob/main/runbooks/monitoring.md

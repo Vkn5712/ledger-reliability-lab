@@ -1,0 +1,31 @@
+# Steady load from inside the cluster, through the Service, as other services would call it.
+# The workflow creates the k6-script ConfigMap from load/ledger.js and sets DURATION.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: k6-load
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: k6
+          image: grafana/k6:1.8.3
+          args: ["run", "--quiet", "--no-color", "/scripts/ledger.js"]
+          env:
+            - name: BASE_URL
+              value: http://ledger
+            - name: RATE
+              value: "20"
+            - name: DURATION
+              value: "120s"
+            - name: MAX_FAIL_RATE
+              value: "0"        # the rollout test: not one failed request allowed
+          volumeMounts:
+            - name: script
+              mountPath: /scripts
+      volumes:
+        - name: script
+          configMap:
+            name: k6-script
